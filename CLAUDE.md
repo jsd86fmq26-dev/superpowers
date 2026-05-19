@@ -1,3 +1,194 @@
+# Superpowers — Codebase Reference
+
+## Repository Overview
+
+Superpowers is a zero-dependency software development methodology plugin for coding agents. It ships a library of composable **skills** — structured instruction documents that shape agent behavior — and a **SessionStart hook** that bootstraps the skills system at session start. Version: **5.1.0**.
+
+Supported harnesses: Claude Code, Codex CLI, Codex App, Gemini CLI, Cursor, GitHub Copilot CLI, OpenCode, Factory Droid.
+
+---
+
+## Directory Structure
+
+```
+superpowers/
+├── skills/                        # All skill documents (14 skills)
+│   ├── using-superpowers/         # Bootstrap skill — loaded at session start
+│   ├── brainstorming/             # Design-first workflow before any code
+│   ├── writing-plans/             # Implementation plan creation
+│   ├── executing-plans/           # Batch plan execution with checkpoints
+│   ├── subagent-driven-development/  # Parallel subagent execution with two-stage review
+│   ├── test-driven-development/   # RED-GREEN-REFACTOR enforcement
+│   ├── systematic-debugging/      # 4-phase root cause process
+│   ├── verification-before-completion/  # Verify fixes before closing tasks
+│   ├── requesting-code-review/    # Pre-review checklist & dispatch template
+│   ├── receiving-code-review/     # Responding to review feedback
+│   ├── using-git-worktrees/       # Isolated workspace setup
+│   ├── finishing-a-development-branch/  # Merge/PR/discard decision flow
+│   ├── dispatching-parallel-agents/     # Concurrent subagent workflows
+│   └── writing-skills/            # TDD-based skill authoring guide
+│
+├── hooks/
+│   ├── session-start              # Bash script: emits using-superpowers bootstrap as JSON
+│   ├── hooks.json                 # Claude Code hook config (SessionStart matcher)
+│   ├── hooks-cursor.json          # Cursor-specific hook config
+│   └── run-hook.cmd               # Windows wrapper for session-start
+│
+├── tests/
+│   ├── claude-code/               # Integration tests running real headless Claude sessions
+│   ├── skill-triggering/          # Skill auto-trigger tests
+│   ├── brainstorm-server/         # Brainstorm visual companion tests
+│   ├── codex-plugin-sync/         # Codex sync script tests
+│   ├── explicit-skill-requests/   # Tests for explicit skill invocation
+│   ├── opencode/                  # OpenCode integration tests
+│   └── subagent-driven-dev/       # Subagent workflow tests
+│
+├── scripts/
+│   ├── bump-version.sh            # Version sync across all plugin manifests
+│   └── sync-to-codex-plugin.sh   # Mirrors repo to OpenAI Codex plugin marketplace
+│
+├── docs/
+│   ├── testing.md                 # Integration test guide (Claude Code headless)
+│   └── README.opencode.md         # OpenCode-specific install/usage docs
+│
+├── .claude-plugin/                # Claude Code plugin manifest + marketplace metadata
+├── .cursor-plugin/                # Cursor plugin manifest
+├── .codex-plugin/                 # Codex plugin manifest
+├── .opencode/                     # OpenCode plugin entry point (JS module)
+├── gemini-extension.json          # Gemini CLI extension manifest
+├── .version-bump.json             # Declares which files track the version number
+├── package.json                   # npm package (main = .opencode plugin JS)
+├── CLAUDE.md → AGENTS.md          # Same file; agent instructions for all harnesses
+└── .github/
+    ├── PULL_REQUEST_TEMPLATE.md   # Required PR template (every section must be filled)
+    └── ISSUE_TEMPLATE/            # Bug report, feature request, platform support
+```
+
+---
+
+## How the Skills System Works
+
+### Session Bootstrap
+
+When an agent starts a session, `hooks/session-start` runs. It:
+1. Reads `skills/using-superpowers/SKILL.md` in full
+2. JSON-escapes it and emits a platform-specific context injection packet
+3. Platform detection: `CURSOR_PLUGIN_ROOT` → Cursor format; `CLAUDE_PLUGIN_ROOT` (without `COPILOT_CLI`) → Claude Code format; otherwise → SDK standard (`additionalContext`)
+
+This injects the `using-superpowers` content directly into the agent's context without the agent needing to read the file.
+
+### Skill Invocation
+
+- **Claude Code**: `Skill` tool (never use `Read` on skill files directly)
+- **Copilot CLI**: `skill` tool
+- **Gemini CLI**: `activate_skill` tool
+- Cross-references within skills use the format `superpowers:skill-name`
+
+### Skill File Format
+
+Every skill lives in `skills/<skill-name>/SKILL.md`. Required YAML frontmatter (max 1024 chars total):
+
+```yaml
+---
+name: skill-name-with-hyphens
+description: Use when [specific triggering conditions — third person, no workflow summary]
+---
+```
+
+The `description` field is used by the agent to decide whether to load the skill. **Never summarize the skill's workflow in the description** — doing so causes agents to follow the description instead of reading the full skill content.
+
+Supporting files (scripts, heavy reference docs) live alongside `SKILL.md` in the same directory. All skill names use the flat `skills/` namespace.
+
+---
+
+## Development Workflows
+
+### Adding or Modifying a Skill
+
+Skills are not prose — they are behavior-shaping code. Follow TDD:
+1. Write pressure test scenarios (subagents without the skill) — document baseline failures verbatim
+2. Write the minimal skill that addresses those specific failures (GREEN)
+3. Re-run tests, find new rationalizations, add explicit counters (REFACTOR)
+4. Use `superpowers:writing-skills` to guide the full process
+
+Use `wc -w skills/<name>/SKILL.md` to check word count. Target: <150 words for bootstrap/frequently-loaded skills, <500 for others.
+
+Design documents from brainstorming sessions save to: `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`
+
+### Bumping the Version
+
+The version appears in six files managed by `.version-bump.json`:
+- `package.json`
+- `.claude-plugin/plugin.json`
+- `.cursor-plugin/plugin.json`
+- `.codex-plugin/plugin.json`
+- `.claude-plugin/marketplace.json`
+- `gemini-extension.json`
+
+```bash
+scripts/bump-version.sh <new-version>    # Bump all declared files
+scripts/bump-version.sh --check          # Detect version drift
+scripts/bump-version.sh --audit          # Check + scan repo for undeclared version strings
+```
+
+### Running Integration Tests
+
+Integration tests run real Claude Code sessions in headless mode. They require:
+- `claude` CLI installed and on `PATH`
+- `"superpowers@superpowers-dev": true` in `~/.claude/settings.json` `enabledPlugins`
+- **Must run from the superpowers repo root** (skills only load from there)
+
+```bash
+cd tests/claude-code
+./test-subagent-driven-development-integration.sh
+```
+
+Tests can take 10–30 minutes. They parse `.jsonl` session transcripts in `~/.claude/projects/` to verify skill invocations, subagent dispatch, file creation, and token usage.
+
+Analyze token usage from any session:
+```bash
+python3 tests/claude-code/analyze-token-usage.py ~/.claude/projects/<project-dir>/<session>.jsonl
+```
+
+### Syncing to the Codex Plugin Marketplace
+
+```bash
+scripts/sync-to-codex-plugin.sh           # Mirror to prime-radiant-inc/openai-codex-plugins
+scripts/sync-to-codex-plugin.sh --bootstrap  # First-time setup
+```
+
+---
+
+## Key Conventions
+
+### Terminology
+
+- **"your human partner"** — deliberate term for the user; not interchangeable with "the user" or "the developer." Used throughout skills to reinforce the agent's role as a collaborator protecting human interests.
+- **"skill"** — a reusable technique, pattern, or reference guide in `SKILL.md` form; not a narrative or one-off solution.
+- **"harness"** — an IDE or CLI tool that runs the agent (Claude Code, Cursor, Gemini CLI, etc.).
+- **"bootstrap"** — the `using-superpowers` content injected at session start by the hook.
+
+### Skill Authoring Rules
+
+- Names: letters, numbers, hyphens only (no parentheses or special characters)
+- Description: third person, starts with "Use when...", triggering conditions only
+- Flowcharts (Graphviz dot syntax): only for non-obvious decisions or process loops; never for linear steps or reference material
+- Red Flags tables, rationalization tables, "human partner" language — do **not** modify without extensive eval evidence
+- Cross-reference format: `superpowers:skill-name` (not file paths, not `@` links)
+- `@` syntax force-loads files immediately and burns context — avoid it
+
+### Multi-Harness Compatibility
+
+Every skill must work across all supported harnesses. Skills use Claude Code tool names; non-CC platforms get tool-mapping via platform-specific reference files (`references/copilot-tools.md`, `references/codex-tools.md`) or GEMINI.md auto-loading.
+
+The `hooks/session-start` script detects the harness via environment variables and emits the correct JSON format. When adding harness support, the acceptance test is: send "Let's make a react todo list" in a clean session — `brainstorming` must auto-trigger before any code is written.
+
+### No Third-Party Dependencies
+
+Superpowers is zero-dependency by design. Do not add `npm install` steps, external service calls, or optional dependencies to the core library. If a change requires an external tool, it belongs in a separate plugin.
+
+---
+
 # Superpowers — Contributor Guidelines
 
 ## If You Are an AI Agent
